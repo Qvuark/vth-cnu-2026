@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    actor U as Капітан (Web SPA :3000)
+    participant MA as match-analytics-service :8081<br/>MatchController
+    participant RS as roster-service :8080
+    participant RC as rank-calculator-service :8082
+    participant DB as analytics_db (PostgreSQL)
+
+    U->>MA: POST /api/v1/matches/submit<br/>Authorization: Bearer ... {rosterId: r-101, kills, deaths, ...}
+    alt немає Bearer-токена
+        MA-->>U: 401 Unauthorized
+    end
+
+    MA->>RS: GET /api/v1/rosters/r-101 (RosterServiceClient)
+    RS-->>MA: 200 {status: LOCKED, ...}
+    alt status = ARCHIVED
+        MA-->>U: 409 Conflict (матч уже подано)
+    else status ≠ LOCKED
+        MA-->>U: 400 Bad Request (ростер має бути LOCKED)
+    end
+
+    MA->>RC: POST /internal/v1/calculate-rating (RankCalculatorClient)
+    Note over RC: Stateless: RatingPolicy рахує дельту RR<br/>(перемога, раунди, KDA, combat score, AFK)
+    RC-->>MA: 200 {deltaRR, tierStatus}
+
+    MA->>RS: POST /api/v1/rosters/r-101/archive
+    Note over RS: RosterApplicationService → Roster.archive()<br/>LOCKED → ARCHIVED, збереження в roster_db
+    RS-->>MA: 204 No Content
+
+    MA->>DB: Транзакція: INSERT matches + INSERT match_players
+    alt помилка запису в БД
+        MA->>RS: POST /api/v1/rosters/r-101/unarchive (компенсація)
+        MA-->>U: 500 Internal Server Error
+    else успіх
+        DB-->>MA: OK
+        MA-->>U: 200 {matchId, deltaRR, tierStatus}
+    end
