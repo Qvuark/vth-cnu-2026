@@ -1,0 +1,8 @@
+.git
+.gradle
+**/build
+**/.gradle
+frontend/node_modules
+frontend/dist
+.env.cloud
+*.pdf
