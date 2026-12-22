@@ -69,10 +69,10 @@ export function prewarmCloudServices() {
     // Warmup the cloud services by calling their health endpoints
     // This is a fire-and-forget call, so we don't need to wait for it
     if (ROSTER_SERVICE && ROSTER_SERVICE !== 'mock') {
-        fetch(`${ROSTER_SERVICE}/health`).catch(() => {});
+        fetch(`${ROSTER_SERVICE}/api/v1/health`).catch(() => {});
     }
     if (ANALYTICS_SERVICE && ANALYTICS_SERVICE !== 'mock') {
-        fetch(`${ANALYTICS_SERVICE}/health`).catch(() => {});
+        fetch(`${ANALYTICS_SERVICE}/api/v1/health`).catch(() => {});
     }
 }
 
@@ -87,7 +87,9 @@ function mockServerLinks(roster) {
     const members = roster.members || [];
     if (roster.status === 'DRAFT') {
         links.add_agent = { href: `/api/v1/rosters/${id}/agents`, method: 'POST' };
-        links.transfer_captain = { href: `/api/v1/rosters/${id}/captain`, method: 'PUT' };
+        if (roster.captainId === CURRENT_USER_ID) {
+            links.transfer_captain = { href: `/api/v1/rosters/${id}/captain`, method: 'PUT' };
+        }
         if (members.length >= 5) links.lock_in = { href: `/api/v1/rosters/${id}/lock`, method: 'POST' };
         for (const m of members) {
             links[`remove_agent_${m.agentKey}`] = { href: `/api/v1/rosters/${id}/agents/${m.agentKey}`, method: 'DELETE' };
@@ -367,6 +369,74 @@ export function renderRosterUI(roster, reason = 'unknown') {
         btn.textContent = 'UNARCHIVE ROSTER';
         btn.onclick = () => unarchiveRoster();
         actionsBox.appendChild(btn);
+    }
+
+    const candidates = members.filter(m => m.playerId !== roster.captainId);
+    if (roster._links && roster._links.transfer_captain && candidates.length > 0) {
+        renderCaptainTransfer(actionsBox, roster._links.transfer_captain, candidates);
+    }
+}
+
+function renderCaptainTransfer(container, link, candidates) {
+    const select = document.createElement('select');
+    select.id = 'new-captain-select';
+    select.setAttribute('aria-label', 'New captain');
+    select.className = 'bg-valodark border border-gray-700 text-gray-200 text-xs font-mono px-2 rounded';
+    for (const member of candidates) {
+        select.add(new Option(member.playerTag || member.playerId, member.playerId));
+    }
+
+    const btn = document.createElement('button');
+    btn.id = 'transfer-captain-btn';
+    btn.className = 'bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-white font-teko text-lg tracking-wider px-4 py-1.5 clip-button uppercase';
+    btn.textContent = 'MAKE CAPTAIN';
+    btn.onclick = async () => {
+        btn.disabled = true; // a second click would be sent by a player who is no longer the captain
+        await transferCaptain(link, select.value);
+        btn.disabled = false;
+    };
+    container.append(select, btn);
+}
+
+function showRosterMessage(text) {
+    const box = document.getElementById('roster-message');
+    if (box) box.textContent = text;
+}
+
+/**
+ * Follows the server-provided transfer_captain link. On success the roster is fetched
+ * again, because the actor has just lost the captain role and the old _links are stale.
+ */
+export async function transferCaptain(link, newCaptainId) {
+    showRosterMessage('');
+
+    if (ROSTER_SERVICE === 'mock') {
+        currentRoster.captainId = newCaptainId;
+        currentRoster.members.forEach(m => { m.roleType = m.playerId === newCaptainId ? 'CAPTAIN' : 'PLAYER'; });
+        currentRoster._links = mockServerLinks(currentRoster);
+        renderRosterUI(currentRoster);
+        return;
+    }
+
+    try {
+        const res = await apiFetch(resolveHalUrl(link.href), {
+            method: link.method,
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Player-Id': CURRENT_USER_ID,
+                'Authorization': `Bearer ${localStorage.getItem('jwt_token')}`
+            },
+            body: JSON.stringify({ newCaptainId })
+        });
+        if (!res.ok) {
+            const error = await res.json().catch(() => null);
+            showRosterMessage(`Captain transfer failed (${res.status}): ${error?.message || 'Unknown error'}`);
+            return;
+        }
+        await loadRoster();
+    } catch (e) {
+        console.error('Captain transfer failed:', e);
+        showRosterMessage('Captain transfer failed: roster service is not responding');
     }
 }
 

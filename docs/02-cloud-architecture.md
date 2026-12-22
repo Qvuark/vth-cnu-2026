@@ -55,7 +55,7 @@ Phase 3: roster-service update (інжектується ANALYTICS_SERVICE_URL)
 
 - **Backend:** `@Retryable(attempts = "3", delay = "1s", multiplier = "2.0")` на `RosterServiceClient` та `RankCalculatorClient` в `match-analytics-service` (Micronaut Retry, zero extra dependencies).
 - **Timeouts:** `read-timeout: 25s`, `connect-timeout: 10s` в `application-cloud.yml`.
-- **Frontend:** `apiFetch()` з `AbortSignal.timeout(30000)` + індикатор «WAKING UP CLOUD SERVICES...» після 1.5 с; `prewarmCloudServices()` — fire-and-forget `/health` fetch при завантаженні сторінки.
+- **Frontend:** `apiFetch()` з `AbortSignal.timeout(30000)` + індикатор «WAKING UP CLOUD SERVICES...» після 1.5 с; `prewarmCloudServices()` — fire-and-forget `/api/v1/health` fetch при завантаженні сторінки.
 
 ### 6. Фронтенд (Firebase Hosting)
 
