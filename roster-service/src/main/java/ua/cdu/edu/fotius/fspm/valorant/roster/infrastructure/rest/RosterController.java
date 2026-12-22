@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
@@ -23,6 +24,8 @@ import io.micronaut.http.annotation.Put;
 import io.micronaut.serde.annotation.Serdeable;
 import io.micronaut.validation.Validated;
 import jakarta.inject.Inject;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -253,7 +256,8 @@ public class RosterController {
         } else if (ex.getCode().startsWith("SLOT_OCCUPIED")) {
             status = HttpStatus.CONFLICT;
             log.warn("Domain error (conflict): {} - {}", ex.getCode(), ex.getMessage());
-        } else if (ex.getCode().startsWith("ROSTER_ALREADY_ARCHIVED")) {
+        } else if (ex.getCode().startsWith("ROSTER_ALREADY_ARCHIVED")
+                || ex.getCode().equals("ROSTER_NOT_IN_DRAFT")) {
             status = HttpStatus.CONFLICT;
             log.warn("Domain error (conflict): {} - {}", ex.getCode(), ex.getMessage());
         } else {
@@ -261,6 +265,16 @@ public class RosterController {
             log.error("Domain error (bad request): {} - {}", ex.getCode(), ex.getMessage());
         }
         return HttpResponse.status(status).body(new ErrorDto(ex.getCode(), ex.getMessage()));
+    }
+
+    @Error(exception = ConstraintViolationException.class)
+    public HttpResponse<ErrorDto> handleValidationError(HttpRequest<?> request, ConstraintViolationException ex) {
+        String message = ex.getConstraintViolations().stream()
+            .map(ConstraintViolation::getMessage)
+            .sorted()
+            .collect(Collectors.joining("; "));
+        log.warn("Validation error: {} {} - {}", request.getMethod(), request.getPath(), message);
+        return HttpResponse.badRequest(new ErrorDto("VALIDATION_ERROR", message));
     }
 
     private RosterResponseDto toHalResponse(Roster roster, PlayerId viewerId) {

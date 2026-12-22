@@ -1,5 +1,6 @@
 package ua.cdu.edu.fotius.fspm.valorant.roster;
 
+import io.micronaut.core.type.Argument;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.HttpClient;
@@ -13,6 +14,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+
+import java.util.Map;
 import ua.cdu.edu.fotius.fspm.valorant.roster.infrastructure.rest.RosterController;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -411,6 +414,101 @@ class RosterControllerTest {
             assertTrue(body.contains("\"self\""));
             assertFalse(body.contains("\"submit_match\""));
             assertFalse(body.contains("\"lock_in\""));
+        }
+    }
+
+    @Nested
+    @DisplayName("GIVEN PUT /rosters/{id}/captain that must be rejected")
+    class TransferCaptainErrors {
+
+        private String token;
+
+        @BeforeEach
+        void addTwoMembers() throws Exception {
+            token = authToken();
+            addMember(1, "p-001", "jett");
+            addMember(2, "p-002", "omen");
+        }
+
+        @Test
+        @DisplayName("WHEN the actor is not the captain THEN 403 FORBIDDEN_NOT_CAPTAIN")
+        void rejectsNonCaptain() {
+            assertRejected(transfer(TEST_ROSTER_ID, "p-002", "p-001"), HttpStatus.FORBIDDEN, "FORBIDDEN_NOT_CAPTAIN");
+        }
+
+        @Test
+        @DisplayName("WHEN the new captain exists but is not in the roster THEN 404 NOT_FOUND_MEMBER")
+        void rejectsPlayerOutsideRoster() {
+            assertRejected(transfer(TEST_ROSTER_ID, "p-001", "p-003"), HttpStatus.NOT_FOUND, "NOT_FOUND_MEMBER");
+        }
+
+        @Test
+        @DisplayName("WHEN the new captain does not exist at all THEN 404 NOT_FOUND_MEMBER")
+        void rejectsUnknownPlayer() {
+            assertRejected(transfer(TEST_ROSTER_ID, "p-001", "p-999"), HttpStatus.NOT_FOUND, "NOT_FOUND_MEMBER");
+        }
+
+        @Test
+        @DisplayName("WHEN the roster does not exist THEN 404 ROSTER_NOT_FOUND")
+        void rejectsUnknownRoster() {
+            assertRejected(transfer("r-999", "p-001", "p-002"), HttpStatus.NOT_FOUND, "ROSTER_NOT_FOUND");
+        }
+
+        @Test
+        @DisplayName("WHEN the captain transfers the role to themselves THEN 400 SELF_CAPTAIN_TRANSFER")
+        void rejectsSelfTransfer() {
+            assertRejected(transfer(TEST_ROSTER_ID, "p-001", "p-001"), HttpStatus.BAD_REQUEST, "SELF_CAPTAIN_TRANSFER");
+        }
+
+        @Test
+        @DisplayName("WHEN newCaptainId is blank THEN 400 VALIDATION_ERROR")
+        void rejectsBlankCaptainId() {
+            assertRejected(transfer(TEST_ROSTER_ID, "p-001", ""), HttpStatus.BAD_REQUEST, "VALIDATION_ERROR");
+        }
+
+        @Test
+        @DisplayName("WHEN the roster is LOCKED THEN 409 ROSTER_NOT_IN_DRAFT and the captain stays the same")
+        void rejectsLockedRoster() {
+            assertRejectedInStatus("LOCKED");
+        }
+
+        @Test
+        @DisplayName("WHEN the roster is ARCHIVED THEN 409 ROSTER_NOT_IN_DRAFT and the captain stays the same")
+        void rejectsArchivedRoster() {
+            assertRejectedInStatus("ARCHIVED");
+        }
+
+        private void assertRejectedInStatus(String status) {
+            jdbi.useHandle(h -> h.execute("UPDATE rosters SET status = ? WHERE id = ?", status, TEST_ROSTER_ID));
+
+            assertRejected(transfer(TEST_ROSTER_ID, "p-001", "p-002"), HttpStatus.CONFLICT, "ROSTER_NOT_IN_DRAFT");
+
+            String captain = jdbi.withHandle(h -> h.select("SELECT captain_id FROM rosters WHERE id = ?", TEST_ROSTER_ID)
+                .mapTo(String.class).one());
+            assertEquals("p-001", captain);
+        }
+
+        private void addMember(int slot, String playerId, String agentKey) {
+            client.toBlocking().exchange(HttpRequest.POST("/api/v1/rosters/" + TEST_ROSTER_ID + "/agents",
+                    new RosterController.AddAgentRequest(slot, playerId, agentKey))
+                .header("X-Player-Id", "p-001")
+                .header("Authorization", "Bearer " + token));
+        }
+
+        private HttpClientResponseException transfer(String rosterId, String actorId, String newCaptainId) {
+            var request = HttpRequest.PUT("/api/v1/rosters/" + rosterId + "/captain", Map.of("newCaptainId", newCaptainId))
+                .header("X-Player-Id", actorId)
+                .header("Authorization", "Bearer " + token);
+            return assertThrows(HttpClientResponseException.class,
+                () -> client.toBlocking().exchange(request, Argument.STRING, Argument.STRING));
+        }
+
+        /** The body must be exactly ErrorDto {code, message}: any extra field could leak internals. */
+        private void assertRejected(HttpClientResponseException ex, HttpStatus status, String code) {
+            assertEquals(status, ex.getStatus());
+            String body = ex.getResponse().getBody(String.class).orElse("");
+            assertTrue(body.matches("\\{\"code\":\"" + code + "\",\"message\":\"[^\"]+\"}"), "Not an ErrorDto: " + body);
+            assertFalse(body.contains("Exception") || body.contains(".java"), "Leaks internals: " + body);
         }
     }
 }
