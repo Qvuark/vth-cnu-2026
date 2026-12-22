@@ -1,0 +1,40 @@
+sequenceDiagram
+    autonumber
+    actor U as Капітан (Web SPA)
+    participant MA as Match Analytics :8081
+    participant RS as Roster Service :8080
+    participant RC as Rank Calculator :8082
+    participant DB as analytics_db
+
+    U->>MA: POST /api/v1/matches/submit
+    break немає Bearer-токена
+        MA-->>U: 401 Unauthorized
+    end
+
+    MA->>RS: GET /api/v1/rosters/r-101
+    RS-->>MA: 200, status складу
+    break склад уже ARCHIVED
+        MA-->>U: 409 Conflict
+    end
+    break склад не LOCKED
+        MA-->>U: 400 Bad Request
+    end
+
+    MA->>RC: POST /internal/v1/calculate-rating
+    RC-->>MA: 200, deltaRR і tierStatus
+
+    MA->>RS: POST /api/v1/rosters/r-101/archive
+    Note over RS: LOCKED → ARCHIVED
+    RS-->>MA: 204 No Content
+
+    MA->>DB: INSERT matches, match_players (одна транзакція)
+    alt запис успішний
+        DB-->>MA: OK
+        MA-->>U: 200, matchId, deltaRR, tierStatus
+    else помилка запису
+        DB-->>MA: помилка
+        MA->>RS: POST /api/v1/rosters/r-101/unarchive
+        Note over RS: компенсація: ARCHIVED → DRAFT
+        RS-->>MA: 204 No Content
+        MA-->>U: 500 Internal Server Error
+    end
