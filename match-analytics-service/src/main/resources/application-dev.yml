@@ -4,3 +4,4 @@ datasources:
     username: ${DB_USER:`postgres`}
     password: ${DB_PASSWORD:`postgrespassword`}
     driver-class-name: org.postgresql.Driver
+    connection-timeout: 5000
