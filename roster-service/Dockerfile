@@ -4,13 +4,17 @@
 FROM eclipse-temurin:25-jdk-alpine AS build
 WORKDIR /app
 COPY . .
-RUN chmod +x gradlew && ./gradlew :roster-service:build -x test --no-daemon
+# installDist збирає дистрибутив із лаунчером і повним classpath (lib/*.jar):
+# тонкий runner.jar не містить залежностей Micronaut і падає з NoClassDefFoundError.
+RUN chmod +x gradlew && ./gradlew :roster-service:installDist -x test --no-daemon
 
 FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
-COPY --from=build /app/roster-service/build/libs/roster-service-1.0.0-runner.jar app.jar
+COPY --from=build /app/roster-service/build/install/roster-service/ ./
 # Вмикає application-cloud.yml (Application.main читає VTH_ENVIRONMENT)
 ENV VTH_ENVIRONMENT=cloud
+# Лаунчер має -Xmx128m за замовчуванням; на Render (512 МБ) піднімаємо heap до 256 МБ
+ENV JAVA_OPTS="-Xmx256m"
 # Micronaut слухає ${PORT} (див. application.yml), Render задає PORT автоматично; локально — 8080
 EXPOSE 8080
-ENTRYPOINT ["java","-Xms64m","-Xmx256m","-XX:+UseSerialGC","-jar","app.jar"]
+ENTRYPOINT ["sh", "./bin/roster-service"]
